@@ -17,10 +17,12 @@
 package com.palantir.baseline.tasks;
 
 import com.google.common.collect.Streams;
+import com.palantir.baseline.exactdependencies.ClassLocator;
+import com.palantir.baseline.exactdependencies.ClasspathArtifact;
+import com.palantir.baseline.exactdependencies.IndexedClasspath;
 import com.palantir.baseline.plugins.BaselineExactDependencies;
 import com.palantir.gradle.failurereports.exceptions.ExceptionWithSuggestion;
 import java.io.Serializable;
-import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -35,17 +37,16 @@ import org.gradle.api.DefaultTask;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.DependencyArtifact;
 import org.gradle.api.artifacts.ModuleDependency;
-import org.gradle.api.artifacts.ModuleVersionIdentifier;
-import org.gradle.api.artifacts.ResolvedArtifact;
-import org.gradle.api.artifacts.ResolvedConfiguration;
 import org.gradle.api.attributes.Usage;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.model.ObjectFactory;
-import org.gradle.api.provider.ListProperty;
+import org.gradle.api.provider.Property;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
+import org.gradle.api.tasks.Internal;
+import org.gradle.api.tasks.Nested;
 import org.gradle.api.tasks.TaskAction;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.Nullable;
@@ -55,14 +56,19 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
     @Input
     public abstract SetProperty<String> getIgnored();
 
-    @Classpath
-    public abstract ListProperty<Configuration> getDependenciesConfigurations();
+    /** The classpath whose first-level dependencies must each define a class the source uses. */
+    @Nested
+    public abstract IndexedClasspath getClasspath();
 
     @Input
     protected abstract SetProperty<ExplicitDependency> getExplicitDependencies();
 
     @Classpath
     public abstract ConfigurableFileCollection getSourceClasses();
+
+    /** The build file, relative to the root project, that the failure message asks users to remove dependencies from. */
+    @Internal
+    public abstract Property<String> getBuildFileToEdit();
 
     @Inject
     protected abstract ObjectFactory getObjectFactory();
@@ -78,77 +84,62 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
 
     @TaskAction
     public final void checkUnusedDependencies() {
-        Set<ResolvedConfiguration> resolvedConfigurations = getDependenciesConfigurations().get().stream()
-                .map(Configuration::getResolvedConfiguration)
-                .collect(Collectors.toSet());
-        BaselineExactDependencies.INDEXES.populateIndexes(resolvedConfigurations);
+        ClassLocator classLocator = getClasspath().load();
 
+        // A dependency counts as declared if one of its artifacts matches the declaration, and then they all do
         Set<ExplicitDependency> explicitlyDeclaredDependencies =
                 getExplicitDependencies().get();
-        Set<ResolvedArtifact> declaredArtifacts = resolvedConfigurations.stream()
-                .flatMap(resolved -> resolved.getFirstLevelModuleDependencies().stream())
-                .filter(resolvedDependency -> resolvedDependency.getModuleArtifacts().stream()
-                        .map(ExplicitDependency::from)
-                        .anyMatch(explicitlyDeclaredDependencies::contains))
-                .flatMap(dependency -> dependency.getModuleArtifacts().stream())
-                .filter(dependency ->
-                        BaselineExactDependencies.VALID_ARTIFACT_EXTENSIONS.contains(dependency.getExtension()))
+        Set<String> declaredComponents = classLocator.artifacts().stream()
+                .filter(ClasspathArtifact::firstLevel)
+                .filter(artifact -> explicitlyDeclaredDependencies.contains(ExplicitDependency.from(artifact)))
+                .map(ClasspathArtifact::component)
+                .collect(Collectors.toSet());
+        Set<ClasspathArtifact> declaredArtifacts = classLocator.artifacts().stream()
+                .filter(artifact -> artifact.firstLevel() && declaredComponents.contains(artifact.component()))
                 .collect(Collectors.toSet());
 
-        Set<String> necessaryArtifactsDeclaration = Streams.stream(
-                        getSourceClasses().iterator())
+        Set<String> usedClasses = Streams.stream(getSourceClasses().iterator())
                 .flatMap(BaselineExactDependencies::dependencyUsages)
                 .map(DependencyUsage::getDependencyClass)
-                .flatMap(BaselineExactDependencies.INDEXES::classToArtifacts)
-                .map(BaselineExactDependencies::asString)
+                .collect(Collectors.toSet());
+        Set<String> necessaryArtifactsDeclaration = classLocator.artifactsDefiningAnyOf(usedClasses).stream()
+                .map(ClasspathArtifact::coordinates)
                 .collect(Collectors.toSet());
 
-        Set<ResolvedArtifact> possiblyUnusedArtifacts = declaredArtifacts.stream()
-                .filter(artifact ->
-                        !necessaryArtifactsDeclaration.contains(BaselineExactDependencies.asString(artifact)))
+        Set<ClasspathArtifact> possiblyUnusedArtifacts = declaredArtifacts.stream()
+                .filter(artifact -> !necessaryArtifactsDeclaration.contains(artifact.coordinates()))
                 .collect(Collectors.toSet());
         getLogger()
                 .debug(
                         "Possibly unused dependencies: {}",
                         possiblyUnusedArtifacts.stream()
-                                .map(BaselineExactDependencies::asString)
+                                .map(ClasspathArtifact::coordinates)
                                 .sorted()
                                 .collect(Collectors.toList()));
-        List<ResolvedArtifact> unusedArtifacts = possiblyUnusedArtifacts.stream()
-                .filter(artifact -> !shouldIgnore(artifact))
-                .sorted(Comparator.comparing(BaselineExactDependencies::asString))
+        List<ClasspathArtifact> unusedArtifacts = possiblyUnusedArtifacts.stream()
+                .filter(artifact -> !getIgnored().get().contains(artifact.coordinates()))
+                .sorted(Comparator.comparing(ClasspathArtifact::coordinates))
                 .toList();
         if (!unusedArtifacts.isEmpty()) {
             // TODO(dfox): don't print warnings for jars that define service loaded classes (e.g. meta-inf)
             StringBuilder builder = new StringBuilder();
             builder.append(String.format(
                     "Found %s dependencies unused during compilation, please delete them from '%s':",
-                    unusedArtifacts.size(), buildFile()));
-            for (ResolvedArtifact resolvedArtifact : unusedArtifacts) {
-                builder.append("\n\t").append(BaselineExactDependencies.asDependencyStringWithName(resolvedArtifact));
+                    unusedArtifacts.size(), getBuildFileToEdit().get()));
+            for (ClasspathArtifact artifact : unusedArtifacts) {
+                builder.append("\n\t").append(artifact.dependencyStringWithName());
             }
-            throw new ExceptionWithSuggestion(builder.toString(), buildFile().toString());
+            throw new ExceptionWithSuggestion(
+                    builder.toString(), getBuildFileToEdit().get());
         }
-    }
-
-    @SuppressWarnings("for-rollout:IllegalMethodCalledDuringTaskExecution")
-    private Path buildFile() {
-        return getProject()
-                .getRootDir()
-                .toPath()
-                .relativize(getProject().getBuildFile().toPath());
     }
 
     private boolean isNotGcvDependency(ModuleDependency dependency) {
         return !consistentVersionsUsage.equals(dependency.getAttributes().getAttribute(Usage.USAGE_ATTRIBUTE));
     }
 
-    private boolean shouldIgnore(ResolvedArtifact artifact) {
-        return getIgnored().get().contains(BaselineExactDependencies.asString(artifact));
-    }
-
     public final void dependenciesConfiguration(Configuration dependenciesConfiguration) {
-        getDependenciesConfigurations().add(Objects.requireNonNull(dependenciesConfiguration));
+        getClasspath().from(Objects.requireNonNull(dependenciesConfiguration));
     }
 
     public final void ignore(Provider<Set<String>> value) {
@@ -195,10 +186,9 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
                     new ExplicitDependency(dependency.getGroup(), dependency.getName(), null, ""));
         }
 
-        private static ExplicitDependency from(ResolvedArtifact resolvedArtifact) {
-            ModuleVersionIdentifier id = resolvedArtifact.getModuleVersion().getId();
+        private static ExplicitDependency from(ClasspathArtifact artifact) {
             return new ExplicitDependency(
-                    id.getGroup(), id.getName(), resolvedArtifact.getClassifier(), resolvedArtifact.getExtension());
+                    artifact.group(), artifact.name(), artifact.classifier(), artifact.extension());
         }
     }
 }

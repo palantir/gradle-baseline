@@ -16,7 +16,7 @@
 
 package com.palantir.baseline.plugins;
 
-import com.google.common.collect.ImmutableSet;
+import com.palantir.baseline.classindex.ClassIndexPlugin;
 import com.palantir.baseline.tasks.CheckImplicitDependenciesParentTask;
 import com.palantir.baseline.tasks.CheckImplicitDependenciesTask;
 import com.palantir.baseline.tasks.CheckUnusedDependenciesParentTask;
@@ -24,15 +24,10 @@ import com.palantir.baseline.tasks.CheckUnusedDependenciesTask;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
-import javax.annotation.concurrent.ThreadSafe;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.maven.shared.dependency.analyzer.ClassAnalyzer;
 import org.apache.maven.shared.dependency.analyzer.ClassesPatterns;
-import org.apache.maven.shared.dependency.analyzer.DefaultClassAnalyzer;
 import org.apache.maven.shared.dependency.analyzer.DependencyAnalyzer;
 import org.apache.maven.shared.dependency.analyzer.DependencyUsage;
 import org.apache.maven.shared.dependency.analyzer.asm.ASMDependencyAnalyzer;
@@ -40,11 +35,6 @@ import org.gradle.api.NamedDomainObjectProvider;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.artifacts.Configuration;
-import org.gradle.api.artifacts.ModuleVersionIdentifier;
-import org.gradle.api.artifacts.ResolvedArtifact;
-import org.gradle.api.artifacts.ResolvedConfiguration;
-import org.gradle.api.artifacts.component.ComponentIdentifier;
-import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.plugins.JavaPluginExtension;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.TaskProvider;
@@ -52,17 +42,12 @@ import org.gradle.api.tasks.TaskProvider;
 /** Validates that java projects declare exactly the dependencies they rely on, no more and no less. */
 public final class BaselineExactDependencies implements Plugin<Project> {
 
-    private static final ClassAnalyzer JAR_ANALYZER = new DefaultClassAnalyzer();
     private static final DependencyAnalyzer CLASS_FILE_ANALYZER = new ASMDependencyAnalyzer();
-
-    // All applications of this plugin share a single static 'Indexes' instance, because the classes
-    // contained in a particular jar are immutable.
-    public static final Indexes INDEXES = new Indexes();
-    public static final ImmutableSet<String> VALID_ARTIFACT_EXTENSIONS = ImmutableSet.of("jar", "");
 
     @Override
     public void apply(Project project) {
         project.getPluginManager().withPlugin("java", plugin -> {
+            project.getPluginManager().apply(ClassIndexPlugin.class);
             TaskProvider<CheckUnusedDependenciesParentTask> checkUnusedDependencies =
                     project.getTasks().register("checkUnusedDependencies", CheckUnusedDependenciesParentTask.class);
             TaskProvider<CheckImplicitDependenciesParentTask> checkImplicitDependencies =
@@ -94,7 +79,8 @@ public final class BaselineExactDependencies implements Plugin<Project> {
                             task.dependsOn(sourceSet.getClassesTaskName());
                             task.getSourceClasses()
                                     .setFrom(sourceSet.getOutput().getClassesDirs());
-                            task.getDependenciesConfigurations().add(compileClasspath);
+                            task.getClasspath().from(compileClasspath.get());
+                            task.getBuildFileToEdit().set(buildFileToEdit(project));
                             task.withDeclaredDependenciesFrom(implementation);
 
                             // ignore intra-project dependencies, which are typically added automatically for things
@@ -120,7 +106,9 @@ public final class BaselineExactDependencies implements Plugin<Project> {
                         task -> {
                             task.dependsOn(sourceSet.getClassesTaskName());
                             task.setSourceClasses(sourceSet.getOutput().getClassesDirs());
-                            task.getDependenciesConfigurations().add(compileClasspath);
+                            task.getClasspath().from(compileClasspath.get());
+                            task.getCheckedProjectPath().set(project.getPath());
+                            task.getBuildFileToEdit().set(buildFileToEdit(project));
                             task.suggestionConfigurationName(sourceSet.getImplementationConfigurationName());
 
                             task.ignore("org.slf4j", "slf4j-api");
@@ -148,53 +136,11 @@ public final class BaselineExactDependencies implements Plugin<Project> {
         }
     }
 
-    public static String asString(ResolvedArtifact artifact) {
-        ModuleVersionIdentifier moduleVersionId = artifact.getModuleVersion().getId();
-        StringBuilder builder = new StringBuilder()
-                .append(moduleVersionId.getGroup())
-                .append(":")
-                .append(moduleVersionId.getName());
-        if (artifact.getClassifier() != null) {
-            builder.append("::").append(artifact.getClassifier());
-        }
-        return builder.toString();
-    }
-
-    public static String asDependencyStringWithName(ResolvedArtifact artifact) {
-        ComponentIdentifier componentId = artifact.getId().getComponentIdentifier();
-        if (componentId instanceof ProjectComponentIdentifier projectComponentId) {
-            return "project('%s') <-- %s".formatted(projectComponentId.getProjectPath(), artifact.getName());
-        }
-
-        return asString(artifact);
-    }
-
-    @ThreadSafe
-    public static final class Indexes {
-        private final Map<String, Set<ResolvedArtifact>> classToArtifacts = new ConcurrentHashMap<>();
-
-        public void populateIndexes(Set<ResolvedConfiguration> configurations) {
-            configurations.stream()
-                    .flatMap(configuration -> configuration.getResolvedArtifacts().stream())
-                    .filter(artifact -> VALID_ARTIFACT_EXTENSIONS.contains(artifact.getExtension()))
-                    .forEach(artifact -> {
-                        try {
-                            File jar = artifact.getFile();
-                            Set<String> classesInArtifact =
-                                    JAR_ANALYZER.analyze(jar.toURI().toURL());
-                            classesInArtifact.forEach(clazz -> classToArtifacts
-                                    .computeIfAbsent(clazz, _ignored -> ConcurrentHashMap.newKeySet())
-                                    .add(artifact));
-                        } catch (IOException e) {
-                            throw new UncheckedIOException("Unable to analyze artifact", e);
-                        }
-                    });
-        }
-
-        /** Given a class, what dependency brought it in. */
-        public Stream<ResolvedArtifact> classToArtifacts(String clazz) {
-            return classToArtifacts.getOrDefault(clazz, ImmutableSet.of()).stream();
-        }
+    private static String buildFileToEdit(Project project) {
+        return project.getRootDir()
+                .toPath()
+                .relativize(project.getBuildFile().toPath())
+                .toString();
     }
 
     public static String ignoreCoordinate(String group, String name) {

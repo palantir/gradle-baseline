@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-package com.palantir.baseline.classuniqueness;
+package com.palantir.baseline.classindex;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.hash.HashFunction;
 import com.google.common.hash.Hashing;
 import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
@@ -31,6 +31,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -38,11 +39,13 @@ import java.util.List;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.stream.Stream;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * The class names and content checksums of one jar, in a compact form that is cheap to load.
+ * The class names and content checksums of one jar or classes directory, in a compact form that is cheap to load.
  *
  * <p>A classpath is checked on every build, but a jar's classes only change when the jar does. So each jar is indexed
  * once, and a check merges the indexes of its classpath instead of reading every class of every jar.
@@ -86,8 +89,8 @@ public final class ClassIndex {
         this.crcAndSizes = crcAndSizes;
     }
 
-    @VisibleForTesting
-    record ClassEntry(long nameHash, long crcAndSize, String name) {}
+    /** A class of an indexed jar. */
+    public record ClassEntry(long nameHash, long crcAndSize, String name) {}
 
     /**
      * Indexes the classes of a jar from its central directory, without decompressing any entry. A class the jar
@@ -104,14 +107,40 @@ public final class ClassIndex {
                 String name =
                         path.substring(0, path.length() - ".class".length()).replace('/', '.');
                 long crcAndSize = (entry.getCrc() << 32) | (entry.getSize() & 0xFFFFFFFFL);
-                entries.add(new ClassEntry(hashName(name), crcAndSize, name));
+                entries.add(new ClassEntry(nameHashOf(name), crcAndSize, name));
             }
         }
         writeEntries(entries, indexFile);
     }
 
-    @VisibleForTesting
-    static void writeEntries(List<ClassEntry> unsorted, Path indexFile) throws IOException {
+    /**
+     * Indexes the classes of a classes directory, such as a project's {@code build/classes/java/main}. A directory
+     * that doesn't exist, as for a source set with no sources, has no classes.
+     */
+    public static void writeDirectory(Path directory, Path indexFile) throws IOException {
+        List<ClassEntry> entries = new ArrayList<>();
+        if (Files.isDirectory(directory)) {
+            try (Stream<Path> files = Files.walk(directory)) {
+                for (Path file : (Iterable<Path>) files::iterator) {
+                    String path = directory.relativize(file).toString().replace(File.separatorChar, '/');
+                    if (!Files.isRegularFile(file) || !path.endsWith(".class") || isExcluded(path)) {
+                        continue;
+                    }
+                    byte[] content = Files.readAllBytes(file);
+                    CRC32 crc = new CRC32();
+                    crc.update(content);
+                    String name =
+                            path.substring(0, path.length() - ".class".length()).replace('/', '.');
+                    long crcAndSize = (crc.getValue() << 32) | (content.length & 0xFFFFFFFFL);
+                    entries.add(new ClassEntry(nameHashOf(name), crcAndSize, name));
+                }
+            }
+        }
+        writeEntries(entries, indexFile);
+    }
+
+    /** Writes an index of the given classes, which tests use to build indexes with colliding name hashes. */
+    public static void writeEntries(List<ClassEntry> unsorted, Path indexFile) throws IOException {
         List<ClassEntry> entries = new ArrayList<>(unsorted);
         entries.sort(Comparator.comparingLong(ClassEntry::nameHash).thenComparingLong(ClassEntry::crcAndSize));
         try (OutputStream fileOut = Files.newOutputStream(indexFile);
@@ -159,7 +188,7 @@ public final class ClassIndex {
     }
 
     /** The index file, which is unique to the content of the jar it indexes. */
-    Path file() {
+    public Path file() {
         return file;
     }
 
@@ -169,6 +198,14 @@ public final class ClassIndex {
 
     public long nameHash(int position) {
         return nameHashes[position];
+    }
+
+    /**
+     * Whether the jar has a class whose name has the given {@link #nameHashOf(String) hash}. Distinct names can share a
+     * hash, so a hit means the jar has the class with near certainty, not certainty.
+     */
+    public boolean containsNameHash(long nameHash) {
+        return Arrays.binarySearch(nameHashes, nameHash) >= 0;
     }
 
     /**
@@ -248,7 +285,8 @@ public final class ClassIndex {
         return buffer.flip();
     }
 
-    private static long hashName(String dottedName) {
+    /** The hash a class with the given dotted name, such as {@code com.example.Foo$Bar}, is indexed by. */
+    public static long nameHashOf(String dottedName) {
         return NAME_HASH.hashString(dottedName, StandardCharsets.UTF_8).asLong();
     }
 

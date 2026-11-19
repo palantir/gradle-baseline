@@ -31,7 +31,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @GradlePluginTests
-@DisabledConfigurationCache
 public class BaselineExactDependenciesTest {
 
     private String minimalJavaFile() {
@@ -153,6 +152,9 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
+    // With the configuration cache, compileScala resolves zinc when the cache is stored, and the project has no
+    // repositories to resolve it from
+    @DisabledConfigurationCache
     public void checkUnusedDependencies_is_successful_for_multi_source_project_dep(
             GradleInvoker gradle, RootProject rootProject, SubProject needsBuildingFirst) {
         rootProject.buildGradle().append("""
@@ -294,6 +296,8 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
+    // --write-locks never reuses the configuration cache, which the test harness checks for
+    @DisabledConfigurationCache
     public void plugin_does_not_cause_gcv_checkUnusedConstraints_to_fail(
             GradleInvoker gradle, RootProject rootProject, SubProject subProjectNoDeps, SubProject subProjectWithDeps) {
         setupMultiProject(rootProject, subProjectNoDeps, subProjectWithDeps);

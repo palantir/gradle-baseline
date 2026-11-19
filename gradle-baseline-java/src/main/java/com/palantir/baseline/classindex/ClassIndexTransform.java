@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.palantir.baseline.classuniqueness;
+package com.palantir.baseline.classindex;
 
 import com.google.common.io.Files;
 import java.io.File;
@@ -38,15 +38,15 @@ import org.gradle.work.DisableCachingByDefault;
     """)
 public abstract class ClassIndexTransform implements TransformAction<TransformParameters.None> {
     /** The artifact type of class indexes. */
-    public static final String ARTIFACT_TYPE = "class-uniqueness-index";
+    public static final String ARTIFACT_TYPE = "baseline-class-index";
 
     /** The artifact type the transform takes, which {@link IndexableArtifactTypeRule} matches with any other. */
-    public static final String INPUT_ARTIFACT_TYPE = "class-uniqueness-input";
+    public static final String INPUT_ARTIFACT_TYPE = "baseline-class-index-input";
 
     private static final String JAR_EXTENSION = ".jar";
 
     /** Appended to the jar's file name, which the check needs to recover the jar's classifier. */
-    private static final String EXTENSION = ".cui";
+    static final String EXTENSION = ".cui";
 
     private static final Logger log = Logging.getLogger(ClassIndexTransform.class);
 
@@ -75,8 +75,20 @@ public abstract class ClassIndexTransform implements TransformAction<TransformPa
         }
     }
 
-    /** The name of the jar the given index was written for. */
-    static String jarFileName(File index) {
+    /** The name of the jar the given index was written for: {@code foo-1.0.jar} for {@code foo-1.0.jar.cui}. */
+    public static String jarFileName(File index) {
         return Files.getNameWithoutExtension(index.getName());
+    }
+
+    /**
+     * The name of the jar or classes directory the given index was written for: {@code foo-1.0.jar} for
+     * {@code foo-1.0.jar.cui}, and {@code main} for {@code main.java.cdi}.
+     */
+    public static String artifactFileName(File index) {
+        String name = index.getName();
+        if (name.endsWith(ClassDirectoryIndexTransform.DIRECTORY_EXTENSION)) {
+            return name.substring(0, name.indexOf('.'));
+        }
+        return jarFileName(index);
     }
 }

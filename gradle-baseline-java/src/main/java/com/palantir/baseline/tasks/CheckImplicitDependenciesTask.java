@@ -19,12 +19,16 @@ package com.palantir.baseline.tasks;
 import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.SetMultimap;
 import com.google.common.collect.Streams;
+import com.palantir.baseline.exactdependencies.ClassLocator;
+import com.palantir.baseline.exactdependencies.ClasspathArtifact;
+import com.palantir.baseline.exactdependencies.IndexedClasspath;
 import com.palantir.baseline.plugins.BaselineExactDependencies;
 import com.palantir.gradle.failurereports.exceptions.ExceptionWithSuggestion;
-import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -33,25 +37,20 @@ import java.util.stream.Stream;
 import org.apache.maven.shared.dependency.analyzer.DependencyUsage;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.artifacts.Configuration;
-import org.gradle.api.artifacts.ResolvedArtifact;
-import org.gradle.api.artifacts.ResolvedConfiguration;
-import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.file.FileCollection;
-import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
+import org.gradle.api.tasks.Internal;
+import org.gradle.api.tasks.Nested;
 import org.gradle.api.tasks.TaskAction;
 
 public abstract class CheckImplicitDependenciesTask extends DefaultTask {
 
-    private static final Comparator<ResolvedArtifact> ARTIFACT_COMPARATOR =
-            Comparator.comparing(artifact -> artifact.getId().getDisplayName());
-
-    @SuppressWarnings("for-rollout:GradleTypesAsFields")
-    private final ListProperty<Configuration> dependenciesConfigurations;
+    private static final Comparator<ClasspathArtifact> ARTIFACT_COMPARATOR =
+            Comparator.comparing(ClasspathArtifact::displayName);
 
     @SuppressWarnings("for-rollout:GradleTypesAsFields")
     private final Property<FileCollection> sourceClasses;
@@ -65,36 +64,40 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
     public CheckImplicitDependenciesTask() {
         setGroup("Verification");
         setDescription("Ensures all dependencies are explicitly declared, not just transitively provided");
-        dependenciesConfigurations = getProject().getObjects().listProperty(Configuration.class);
-        dependenciesConfigurations.set(Collections.emptyList());
         sourceClasses = getProject().getObjects().property(FileCollection.class);
         ignore = getProject().getObjects().setProperty(String.class);
         ignore.set(Collections.emptySet());
         suggestionConfigurationName = getProject().getObjects().property(String.class);
     }
 
+    /** The classpath whose classes the source may only use if a first-level dependency defines them. */
+    @Nested
+    public abstract IndexedClasspath getClasspath();
+
+    /** The path of the project being checked, whose own artifacts never need declaring. */
+    @Input
+    public abstract Property<String> getCheckedProjectPath();
+
+    /** The build file, relative to the root project, that the failure message asks users to add dependencies to. */
+    @Internal
+    public abstract Property<String> getBuildFileToEdit();
+
     @TaskAction
     public final void checkImplicitDependencies() {
-        Set<ResolvedConfiguration> resolvedConfigurations = dependenciesConfigurations.get().stream()
-                .map(Configuration::getResolvedConfiguration)
-                .collect(Collectors.toSet());
-        BaselineExactDependencies.INDEXES.populateIndexes(resolvedConfigurations);
+        ClassLocator classLocator = getClasspath().load();
 
-        Set<ResolvedArtifact> declaredArtifacts = resolvedConfigurations.stream()
-                .flatMap(resolved -> resolved.getFirstLevelModuleDependencies().stream())
-                .flatMap(dependency -> dependency.getModuleArtifacts().stream())
-                .filter(dependency ->
-                        BaselineExactDependencies.VALID_ARTIFACT_EXTENSIONS.contains(dependency.getExtension()))
+        Set<ClasspathArtifact> declaredArtifacts = classLocator.artifacts().stream()
+                .filter(ClasspathArtifact::firstLevel)
                 .collect(Collectors.toSet());
 
-        SetMultimap<List<ResolvedArtifact>, DependencyUsage> necessaryArtifacts = dependencyUsages()
+        Map<String, List<ClasspathArtifact>> definingArtifactsByClass = new HashMap<>();
+        SetMultimap<List<ClasspathArtifact>, DependencyUsage> necessaryArtifacts = dependencyUsages()
                 .collect(ImmutableSetMultimap.toImmutableSetMultimap(
-                        usage -> BaselineExactDependencies.INDEXES
-                                .classToArtifacts(usage.getDependencyClass())
-                                .toList(),
+                        usage -> definingArtifactsByClass.computeIfAbsent(
+                                usage.getDependencyClass(), classLocator::definingArtifacts),
                         Function.identity()));
 
-        Set<List<ResolvedArtifact>> usedButUndeclared = necessaryArtifacts.keySet().stream()
+        Set<List<ClasspathArtifact>> usedButUndeclared = necessaryArtifacts.keySet().stream()
                 .filter(artifacts -> !artifacts.isEmpty())
                 .filter(artifacts -> artifacts.stream().noneMatch(this::isArtifactFromCurrentProject))
                 .filter(artifacts -> artifacts.stream().noneMatch(this::shouldIgnore))
@@ -120,37 +123,23 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
                     String.format(
                             "Found %d implicit dependencies - consider adding the following explicit "
                                     + "dependencies to '%s', or avoid using classes from these jars:\n%s",
-                            usedButUndeclared.size(), buildFile(), suggestion),
-                    buildFile().toString());
+                            usedButUndeclared.size(), getBuildFileToEdit().get(), suggestion),
+                    getBuildFileToEdit().get());
         }
     }
 
-    private String getSuggestionString(ResolvedArtifact artifact) {
-        String artifactNameString;
-        if (artifact.getId().getComponentIdentifier()
-                instanceof ProjectComponentIdentifier projectComponentIdentifier) {
-            artifactNameString = String.format("project('%s')", projectComponentIdentifier.getProjectPath());
-        } else {
-            artifactNameString = String.format(
-                    "'%s:%s'",
-                    artifact.getModuleVersion().getId().getGroup(),
-                    artifact.getModuleVersion().getId().getName());
-        }
+    private String getSuggestionString(ClasspathArtifact artifact) {
+        String artifactNameString = artifact.projectPath() == null
+                ? String.format("'%s'", artifact.component())
+                : String.format("project('%s')", artifact.projectPath());
         return String.format("        %s %s", suggestionConfigurationName.get(), artifactNameString);
     }
 
     /**
-     * Return true if the resolved artifact is derived from a project in the current build rather than an external jar.
+     * Return true if the artifact is derived from the project being checked rather than an external jar.
      */
-    private boolean isArtifactFromCurrentProject(ResolvedArtifact artifact) {
-        if (artifact.getId().getComponentIdentifier()
-                instanceof ProjectComponentIdentifier projectComponentIdentifier) {
-            return projectComponentIdentifier
-                    .getProjectPath()
-                    .equals(getProject().getPath());
-        }
-
-        return false;
+    private boolean isArtifactFromCurrentProject(ClasspathArtifact artifact) {
+        return getCheckedProjectPath().get().equals(artifact.projectPath());
     }
 
     /** All classes which are mentioned in this project's source code. */
@@ -158,25 +147,12 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
         return Streams.stream(sourceClasses.get().iterator()).flatMap(BaselineExactDependencies::dependencyUsages);
     }
 
-    @SuppressWarnings("for-rollout:IllegalMethodCalledDuringTaskExecution")
-    private Path buildFile() {
-        return getProject()
-                .getRootDir()
-                .toPath()
-                .relativize(getProject().getBuildFile().toPath());
-    }
-
-    private boolean shouldIgnore(ResolvedArtifact artifact) {
-        return ignore.get().contains(BaselineExactDependencies.asString(artifact));
-    }
-
-    @Classpath
-    public final ListProperty<Configuration> getDependenciesConfigurations() {
-        return dependenciesConfigurations;
+    private boolean shouldIgnore(ClasspathArtifact artifact) {
+        return ignore.get().contains(artifact.coordinates());
     }
 
     public final void dependenciesConfiguration(Configuration dependenciesConfiguration) {
-        this.dependenciesConfigurations.add(Objects.requireNonNull(dependenciesConfiguration));
+        getClasspath().from(Objects.requireNonNull(dependenciesConfiguration));
     }
 
     @Classpath
