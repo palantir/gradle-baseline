@@ -144,7 +144,7 @@ org.apache.maven.resolver:maven-resolver-transport-file:2.0.26 (1 constraints: 7
 
 org.apache.maven.resolver:maven-resolver-util:2.0.26 (5 constraints: b5606747)
 
-org.apache.maven.shared:maven-dependency-analyzer:1.17.2 (1 constraints: 3d05403b)
+org.apache.maven.shared:maven-dependency-analyzer:1.18.0 (1 constraints: 3c05413b)
 
 org.codehaus.plexus:plexus-cipher:2.0 (1 constraints: 641174c7)
 
@@ -184,7 +184,7 @@ org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10 (2 constraints: 8118c1c5)
 
 org.jspecify:jspecify:1.0.1 (9 constraints: 0c8ec5c9)
 
-org.ow2.asm:asm:9.11.1 (7 constraints: 3b73db98)
+org.ow2.asm:asm:9.11.1 (7 constraints: 3c731099)
 
 org.slf4j:jcl-over-slf4j:2.0.20 (1 constraints: 7111abe0)
 
