@@ -44,6 +44,24 @@ class BaselineJavaVersionIntegrationTest {
     private static final int ENABLE_PREVIEW_BYTECODE = 65535;
     private static final int NOT_ENABLE_PREVIEW_BYTECODE = 0;
 
+    /** A module jar compiled for Java 17. */
+    private static final String SPRING_JCL_DEPENDENCY = """
+        dependencies {
+            // Its Gradle module metadata needs Java 17, which would otherwise fail resolution first
+            implementation('org.springframework:spring-jcl:6.1.5') {
+                attributes {
+                    attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17)
+                }
+            }
+        }
+        """;
+
+    /** How the check reports {@link #SPRING_JCL_DEPENDENCY} at a target below 17. */
+    private static final String SPRING_JCL_TOO_HIGH = """
+        spring-jcl-6.1.5.jar (org.springframework:spring-jcl:6.1.5): \
+        org/apache/commons/logging/LogFactory$1.class has bytecode major version 61\
+        """;
+
     private static final String JAVA_11_COMPATIBLE_CODE = """
         import java.util.Optional;
 
@@ -1063,6 +1081,72 @@ class BaselineJavaVersionIntegrationTest {
                 """);
 
             gradle.withArgs("checkRuntimeClasspathCompatible").buildsSuccessfully();
+        }
+
+        @Test
+        void labels_module_jars_with_their_coordinates(GradleInvoker gradle, RootProject rootProject) {
+            rootProject.buildGradle().append("""
+                javaVersion {
+                    javaCompiler = 11
+                    target = 11
+                    runtime = 11
+                }
+
+                """);
+            rootProject.buildGradle().append(SPRING_JCL_DEPENDENCY);
+
+            gradle.withArgs("checkRuntimeClasspathCompatible")
+                    .buildsWithFailure()
+                    .assertThat()
+                    .output()
+                    .contains(SPRING_JCL_TOO_HIGH);
+        }
+
+        @Test
+        void is_up_to_date_when_nothing_changed(GradleInvoker gradle, RootProject rootProject) {
+            rootProject.buildGradle().append("""
+                javaVersion {
+                    javaCompiler = 11
+                    target = 11
+                    runtime = 11
+                }
+
+                dependencies {
+                    implementation 'com.fasterxml.jackson.core:jackson-core:2.16.1'
+                }
+                """);
+
+            gradle.withArgs("checkRuntimeClasspathCompatible").buildsSuccessfully();
+
+            gradle.withArgs("checkRuntimeClasspathCompatible")
+                    .buildsSuccessfully()
+                    .assertThat()
+                    .task(":checkRuntimeClasspathCompatible")
+                    .upToDate();
+        }
+
+        @Test
+        void reruns_when_the_classpath_changes(GradleInvoker gradle, RootProject rootProject) {
+            rootProject.buildGradle().append("""
+                javaVersion {
+                    javaCompiler = 11
+                    target = 11
+                    runtime = 11
+                }
+
+                dependencies {
+                    implementation 'com.fasterxml.jackson.core:jackson-core:2.16.1'
+                }
+                """);
+            gradle.withArgs("checkRuntimeClasspathCompatible").buildsSuccessfully();
+
+            rootProject.buildGradle().append(SPRING_JCL_DEPENDENCY);
+
+            gradle.withArgs("checkRuntimeClasspathCompatible")
+                    .buildsWithFailure()
+                    .assertThat()
+                    .output()
+                    .contains(SPRING_JCL_TOO_HIGH);
         }
 
         @Test
