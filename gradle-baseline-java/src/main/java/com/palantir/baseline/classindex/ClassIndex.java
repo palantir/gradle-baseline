@@ -22,6 +22,7 @@ import java.io.BufferedOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
@@ -41,6 +42,7 @@ import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -126,12 +128,14 @@ public final class ClassIndex {
                     if (!Files.isRegularFile(file) || !path.endsWith(".class") || isExcluded(path)) {
                         continue;
                     }
-                    byte[] content = Files.readAllBytes(file);
                     CRC32 crc = new CRC32();
-                    crc.update(content);
+                    long size;
+                    try (InputStream content = new CheckedInputStream(Files.newInputStream(file), crc)) {
+                        size = content.transferTo(OutputStream.nullOutputStream());
+                    }
                     String name =
                             path.substring(0, path.length() - ".class".length()).replace('/', '.');
-                    long crcAndSize = (crc.getValue() << 32) | (content.length & 0xFFFFFFFFL);
+                    long crcAndSize = (crc.getValue() << 32) | (size & 0xFFFFFFFFL);
                     entries.add(new ClassEntry(nameHashOf(name), crcAndSize, name));
                 }
             }

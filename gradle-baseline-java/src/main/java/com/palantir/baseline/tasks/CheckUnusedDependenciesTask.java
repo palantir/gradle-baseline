@@ -17,9 +17,9 @@
 package com.palantir.baseline.tasks;
 
 import com.google.common.collect.Streams;
-import com.palantir.baseline.exactdependencies.ClassLocator;
 import com.palantir.baseline.exactdependencies.ClasspathArtifact;
-import com.palantir.baseline.exactdependencies.IndexedClasspath;
+import com.palantir.baseline.exactdependencies.ClasspathIndex;
+import com.palantir.baseline.exactdependencies.ClasspathIndexFiles;
 import com.palantir.baseline.plugins.BaselineExactDependencies;
 import com.palantir.gradle.failurereports.exceptions.ExceptionWithSuggestion;
 import java.io.Serializable;
@@ -58,7 +58,7 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
 
     /** The classpath whose first-level dependencies must each define a class the source uses. */
     @Nested
-    public abstract IndexedClasspath getClasspath();
+    public abstract ClasspathIndexFiles getClasspath();
 
     @Input
     protected abstract SetProperty<ExplicitDependency> getExplicitDependencies();
@@ -84,17 +84,17 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
 
     @TaskAction
     public final void checkUnusedDependencies() {
-        ClassLocator classLocator = getClasspath().load();
+        ClasspathIndex classpathIndex = getClasspath().load();
 
         // A dependency counts as declared if one of its artifacts matches the declaration, and then they all do
         Set<ExplicitDependency> explicitlyDeclaredDependencies =
                 getExplicitDependencies().get();
-        Set<String> declaredComponents = classLocator.artifacts().stream()
+        Set<String> declaredComponents = classpathIndex.artifacts().stream()
                 .filter(ClasspathArtifact::firstLevel)
                 .filter(artifact -> explicitlyDeclaredDependencies.contains(ExplicitDependency.from(artifact)))
                 .map(ClasspathArtifact::component)
                 .collect(Collectors.toSet());
-        Set<ClasspathArtifact> declaredArtifacts = classLocator.artifacts().stream()
+        Set<ClasspathArtifact> declaredArtifacts = classpathIndex.artifacts().stream()
                 .filter(artifact -> artifact.firstLevel() && declaredComponents.contains(artifact.component()))
                 .collect(Collectors.toSet());
 
@@ -102,7 +102,7 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
                 .flatMap(BaselineExactDependencies::dependencyUsages)
                 .map(DependencyUsage::getDependencyClass)
                 .collect(Collectors.toSet());
-        Set<String> necessaryArtifactsDeclaration = classLocator.artifactsDefiningAnyOf(usedClasses).stream()
+        Set<String> necessaryArtifactsDeclaration = classpathIndex.artifactsDefiningAnyOf(usedClasses).stream()
                 .map(ClasspathArtifact::coordinates)
                 .collect(Collectors.toSet());
 

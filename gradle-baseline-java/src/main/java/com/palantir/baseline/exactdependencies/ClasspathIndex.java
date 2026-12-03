@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Finds which artifacts of a classpath define a class, from the artifacts' class indexes.
+ * The class indexes of a classpath's artifacts, loaded to find which artifacts define a class.
  *
  * <p>A class name is looked up by its 64-bit hash alone. Two distinct names share a hash with a chance of about 1 in
  * 2<sup>64</sup>, so even a check that looks up 10,000 classes in a million indexed ones gets a false hit about once in
@@ -32,12 +32,12 @@ import java.util.stream.Collectors;
  * <p>Like Maven's dependency analyzer, which these checks used before, it doesn't see classes in jars whose names have
  * a {@code -}, such as {@code package-info}, {@code module-info} and classes under {@code META-INF/versions/}.
  */
-public final class ClassLocator {
+public final class ClasspathIndex {
     private final List<IndexedArtifact> artifacts;
 
     record IndexedArtifact(ClasspathArtifact artifact, ClassIndex index) {}
 
-    ClassLocator(List<IndexedArtifact> artifacts) {
+    ClasspathIndex(List<IndexedArtifact> artifacts) {
         this.artifacts = artifacts;
     }
 
@@ -61,7 +61,7 @@ public final class ClassLocator {
     public Set<ClasspathArtifact> artifactsDefiningAnyOf(Collection<String> classNames) {
         long[] allHashes = classNames.stream().mapToLong(ClassIndex::nameHashOf).toArray();
         long[] jarHashes = classNames.stream()
-                .filter(ClassLocator::visibleInJars)
+                .filter(ClasspathIndex::visibleInJars)
                 .mapToLong(ClassIndex::nameHashOf)
                 .toArray();
         return artifacts.stream()

@@ -152,9 +152,10 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
-    // With the configuration cache, compileScala resolves zinc when the cache is stored, and the project has no
-    // repositories to resolve it from
-    @DisabledConfigurationCache
+    @DisabledConfigurationCache("""
+        With the configuration cache, compileScala resolves zinc when the cache is stored, and the project has no \
+        repositories to resolve it from\
+        """)
     public void checkUnusedDependencies_is_successful_for_multi_source_project_dep(
             GradleInvoker gradle, RootProject rootProject, SubProject needsBuildingFirst) {
         rootProject.buildGradle().append("""
@@ -298,7 +299,8 @@ public class BaselineExactDependenciesTest {
     @Test
     public void checkUnusedDependencies_reports_each_project_whose_classes_directory_has_the_same_index(
             GradleInvoker gradle, RootProject rootProject, SubProject first, SubProject second) {
-        // Neither project has sources, so their classes directories, both called main, get the same empty index
+        // Neither project has sources, so their classes directories are both empty and called main: artifacts with the
+        // same name and contents, which share one index file
         first.buildGradle().plugins().add("java-library");
         second.buildGradle().plugins().add("java-library");
         rootProject.buildGradle().append("""
@@ -319,8 +321,7 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
-    // --write-locks never reuses the configuration cache, which the test harness checks for
-    @DisabledConfigurationCache
+    @DisabledConfigurationCache("--write-locks never reuses the configuration cache, which the test harness checks for")
     public void plugin_does_not_cause_gcv_checkUnusedConstraints_to_fail(
             GradleInvoker gradle, RootProject rootProject, SubProject subProjectNoDeps, SubProject subProjectWithDeps) {
         setupMultiProject(rootProject, subProjectNoDeps, subProjectWithDeps);

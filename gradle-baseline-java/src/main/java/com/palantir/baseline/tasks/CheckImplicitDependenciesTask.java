@@ -19,9 +19,9 @@ package com.palantir.baseline.tasks;
 import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.SetMultimap;
 import com.google.common.collect.Streams;
-import com.palantir.baseline.exactdependencies.ClassLocator;
 import com.palantir.baseline.exactdependencies.ClasspathArtifact;
-import com.palantir.baseline.exactdependencies.IndexedClasspath;
+import com.palantir.baseline.exactdependencies.ClasspathIndex;
+import com.palantir.baseline.exactdependencies.ClasspathIndexFiles;
 import com.palantir.baseline.plugins.BaselineExactDependencies;
 import com.palantir.gradle.failurereports.exceptions.ExceptionWithSuggestion;
 import java.util.Collections;
@@ -72,7 +72,7 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
 
     /** The classpath whose classes the source may only use if a first-level dependency defines them. */
     @Nested
-    public abstract IndexedClasspath getClasspath();
+    public abstract ClasspathIndexFiles getClasspath();
 
     /** The path of the project being checked, whose own artifacts never need declaring. */
     @Input
@@ -84,9 +84,9 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
 
     @TaskAction
     public final void checkImplicitDependencies() {
-        ClassLocator classLocator = getClasspath().load();
+        ClasspathIndex classpathIndex = getClasspath().load();
 
-        Set<ClasspathArtifact> declaredArtifacts = classLocator.artifacts().stream()
+        Set<ClasspathArtifact> declaredArtifacts = classpathIndex.artifacts().stream()
                 .filter(ClasspathArtifact::firstLevel)
                 .collect(Collectors.toSet());
 
@@ -94,7 +94,7 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
         SetMultimap<List<ClasspathArtifact>, DependencyUsage> necessaryArtifacts = dependencyUsages()
                 .collect(ImmutableSetMultimap.toImmutableSetMultimap(
                         usage -> definingArtifactsByClass.computeIfAbsent(
-                                usage.getDependencyClass(), classLocator::definingArtifacts),
+                                usage.getDependencyClass(), classpathIndex::definingArtifacts),
                         Function.identity()));
 
         Set<List<ClasspathArtifact>> usedButUndeclared = necessaryArtifacts.keySet().stream()

@@ -24,8 +24,10 @@ import org.gradle.api.attributes.LibraryElements;
  * Makes {@link ClassIndex}es available from any configuration, through an artifact view that asks for
  * {@link ClassIndexTransform#ARTIFACT_TYPE}.
  *
- * <p>Each plugin that reads class indexes applies this one, so the transforms are registered once per project however
- * many of those plugins a project applies: Gradle fails on two registrations that produce the same artifact type.
+ * <p>Each project that resolves class indexes registers the transforms, but the indexes themselves are shared: Gradle
+ * keeps them in its transforms cache, so each jar is indexed once per machine. Each plugin that reads class indexes
+ * applies this one, so a project that applies several still registers the transforms once: Gradle fails on two
+ * registrations that produce the same artifact type.
  *
  * <ul>
  *   <li>A runtime classpath, which asks for jars, gets the index of each jar, project jars included.
