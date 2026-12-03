@@ -20,7 +20,9 @@ import com.palantir.baseline.classindex.ClassIndexTransform;
 import com.palantir.baseline.classuniqueness.ConflictFinder.Jar;
 import java.io.File;
 import java.io.IOException;
+import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -41,6 +43,7 @@ import org.gradle.api.provider.Property;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
+import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
 
@@ -49,19 +52,25 @@ public abstract class CheckedConfiguration {
     @Input
     public abstract Property<String> getConfigurationName();
 
-    /** The {@link ClassIndex} of each jar, in classpath order. */
+    /** The jars' {@link ClassIndex} files, which jars with the same name and contents share. */
     @InputFiles
     @PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract ConfigurableFileCollection getClassIndexes();
 
+    /** Each jar's label with its index file, in classpath order. Gradle tracks them through the two getters below. */
+    @Internal
+    public abstract ListProperty<JarIndexFile> getJarIndexFiles();
+
     /**
-     * How the lock file shows each jar, such as {@code com.google.guava:guava} or {@code g:bar (classifier=tests)}, at
-     * the same position as the jar's index in {@link #getClassIndexes()}. The two are separate lists because Gradle
-     * tracks the indexes' content and the labels' values, and labels can't be keyed by file name: two jars can share
-     * one.
+     * How the lock file shows each jar, such as {@code com.google.guava:guava} or {@code g:bar (classifier=tests)}, in
+     * classpath order.
      */
     @Input
-    public abstract ListProperty<JarLabel> getJarLabels();
+    public final Provider<List<JarLabel>> getJarLabels() {
+        return getJarIndexFiles()
+                .map(jarIndexFiles ->
+                        jarIndexFiles.stream().map(JarIndexFile::label).toList());
+    }
 
     public final void from(Configuration configuration) {
         // File dependencies are left out: they have no coordinates to show in the lock file.
@@ -84,26 +93,25 @@ public abstract class CheckedConfiguration {
 
         getConfigurationName().set(configuration.getName());
         getClassIndexes().from(indexes.getArtifactFiles());
-        getJarLabels().set(indexes.getResolvedArtifacts().zip(coordinates, CheckedConfiguration::labels));
+        getJarIndexFiles().set(indexes.getResolvedArtifacts().zip(coordinates, CheckedConfiguration::jarIndexFiles));
     }
 
     /** Loads the jars' indexes, minus the class names. */
     public final List<Jar> loadJars() throws IOException {
-        List<File> indexFiles = List.copyOf(getClassIndexes().getFiles());
-        List<JarLabel> labels = getJarLabels().get();
-        if (indexFiles.size() != labels.size()) {
-            throw new IllegalStateException(String.format(
-                    "Expected a label for each of the %d class indexes of %s, but found %d",
-                    indexFiles.size(), getConfigurationName().get(), labels.size()));
-        }
-        List<Jar> jars = new ArrayList<>(indexFiles.size());
-        for (int i = 0; i < indexFiles.size(); i++) {
-            jars.add(new Jar(labels.get(i), ClassIndex.read(indexFiles.get(i).toPath())));
+        Map<File, ClassIndex> indexesByFile = new HashMap<>();
+        List<Jar> jars = new ArrayList<>();
+        for (JarIndexFile jarIndexFile : getJarIndexFiles().get()) {
+            ClassIndex index = indexesByFile.get(jarIndexFile.indexFile());
+            if (index == null) {
+                index = ClassIndex.read(jarIndexFile.indexFile().toPath());
+                indexesByFile.put(jarIndexFile.indexFile(), index);
+            }
+            jars.add(new Jar(jarIndexFile.label(), index));
         }
         return jars;
     }
 
-    private static List<JarLabel> labels(
+    private static List<JarIndexFile> jarIndexFiles(
             Set<ResolvedArtifactResult> artifacts, Map<ComponentIdentifier, ModuleVersionIdentifier> coordinates) {
         return artifacts.stream()
                 .map(artifact -> {
@@ -112,8 +120,18 @@ public abstract class CheckedConfiguration {
                             coordinates.get(artifact.getId().getComponentIdentifier());
                     // Gradle allows a component to have no module version (getModuleVersion() is nullable), though
                     // modules and projects have one. Such a jar is shown by its file name.
-                    return jarCoordinates == null ? new JarLabel(jarName) : JarLabel.of(jarCoordinates, jarName);
+                    JarLabel label =
+                            jarCoordinates == null ? new JarLabel(jarName) : JarLabel.of(jarCoordinates, jarName);
+                    return new JarIndexFile(label, artifact.getFile());
                 })
                 .toList();
+    }
+
+    /**
+     * A jar's label and its index file. Public because the configuration cache restores records through their public
+     * constructor.
+     */
+    public record JarIndexFile(JarLabel label, File indexFile) implements Serializable {
+        private static final long serialVersionUID = 1L;
     }
 }

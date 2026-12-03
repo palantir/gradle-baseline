@@ -296,6 +296,29 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
+    public void checkUnusedDependencies_reports_each_project_whose_classes_directory_has_the_same_index(
+            GradleInvoker gradle, RootProject rootProject, SubProject first, SubProject second) {
+        // Neither project has sources, so their classes directories, both called main, get the same empty index
+        first.buildGradle().plugins().add("java-library");
+        second.buildGradle().plugins().add("java-library");
+        rootProject.buildGradle().append("""
+            dependencies {
+                implementation project(':first')
+                implementation project(':second')
+            }
+            """);
+        rootProject.mainSourceSet().java().writeClass(minimalJavaFile());
+
+        gradle.withArgs("checkUnusedDependencies")
+                .buildsWithFailure()
+                .assertThat()
+                .output()
+                .contains("Found 2 dependencies unused during compilation")
+                .contains("project(':first') <-- main")
+                .contains("project(':second') <-- main");
+    }
+
+    @Test
     // --write-locks never reuses the configuration cache, which the test harness checks for
     @DisabledConfigurationCache
     public void plugin_does_not_cause_gcv_checkUnusedConstraints_to_fail(
