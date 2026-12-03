@@ -26,8 +26,7 @@ import org.gradle.api.attributes.LibraryElements;
  *
  * <p>Each project that resolves class indexes registers the transforms, but the indexes themselves are shared: Gradle
  * keeps them in its transforms cache, so each jar is indexed once per machine. Each plugin that reads class indexes
- * applies this one, so a project that applies several still registers the transforms once: Gradle fails on two
- * registrations that produce the same artifact type.
+ * applies this one rather than registering the transforms itself.
  *
  * <ul>
  *   <li>A runtime classpath, which asks for jars, gets the index of each jar, project jars included.

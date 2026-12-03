@@ -22,10 +22,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
 import java.io.UncheckedIOException;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,6 +34,7 @@ import org.gradle.api.artifacts.component.ComponentIdentifier;
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.artifacts.result.DependencyResult;
+import org.gradle.api.artifacts.result.ResolutionResult;
 import org.gradle.api.artifacts.result.ResolvedArtifactResult;
 import org.gradle.api.artifacts.result.ResolvedComponentResult;
 import org.gradle.api.artifacts.result.ResolvedDependencyResult;
@@ -83,12 +81,15 @@ public abstract class ClasspathIndexFiles {
                             || component instanceof ProjectComponentIdentifier);
                 })
                 .getArtifacts();
-        Provider<ResolvedComponentResult> root =
-                configuration.getIncoming().getResolutionResult().getRootComponent();
+        ResolutionResult resolutionResult = configuration.getIncoming().getResolutionResult();
+        // getAllComponents() is only on the resolution result, so it's called once the root component is resolved
+        Provider<Components> components = resolutionResult
+                .getRootComponent()
+                .map(root -> Components.of(root, resolutionResult.getAllComponents()));
 
         getClassIndexes().from(indexes.getArtifactFiles());
         getArtifactIndexFiles()
-                .addAll(indexes.getResolvedArtifacts().zip(root, ClasspathIndexFiles::artifactIndexFiles));
+                .addAll(indexes.getResolvedArtifacts().zip(components, ClasspathIndexFiles::artifactIndexFiles));
     }
 
     /** Loads the artifacts' indexes, minus the class names. */
@@ -112,19 +113,14 @@ public abstract class ClasspathIndexFiles {
     }
 
     private static List<ArtifactIndexFile> artifactIndexFiles(
-            Set<ResolvedArtifactResult> artifacts, ResolvedComponentResult root) {
-        Map<ComponentIdentifier, ModuleVersionIdentifier> coordinatesByComponent = coordinatesByComponent(root);
-        Set<ComponentIdentifier> firstLevelComponents = StreamEx.of(root.getDependencies())
-                .remove(DependencyResult::isConstraint)
-                .select(ResolvedDependencyResult.class)
-                .map(dependency -> dependency.getSelected().getId())
-                .toSet();
+            Set<ResolvedArtifactResult> artifacts, Components components) {
         return artifacts.stream()
                 .map(artifact -> {
                     ComponentIdentifier componentId = artifact.getId().getComponentIdentifier();
                     String fileName = ClassIndexTransform.artifactFileName(artifact.getFile());
                     // Not null: the artifact view keeps only modules and projects, which always have coordinates
-                    ModuleVersionIdentifier coordinates = coordinatesByComponent.get(componentId);
+                    ModuleVersionIdentifier coordinates =
+                            components.coordinatesByComponent().get(componentId);
                     ClasspathArtifact classpathArtifact = new ClasspathArtifact(
                             coordinates.getGroup(),
                             coordinates.getName(),
@@ -133,7 +129,7 @@ public abstract class ClasspathIndexFiles {
                             fileName,
                             fileName + " (" + componentId.getDisplayName() + ")",
                             componentId instanceof ProjectComponentIdentifier project ? project.getProjectPath() : null,
-                            firstLevelComponents.contains(componentId));
+                            components.firstLevel().contains(componentId));
                     return new ArtifactIndexFile(classpathArtifact, artifact.getFile());
                 })
                 .toList();
@@ -148,28 +144,26 @@ public abstract class ClasspathIndexFiles {
     }
 
     /**
-     * The coordinates of each component in the dependency graph under {@code root} that has them. Gradle's API allows a
-     * component without coordinates, though modules and projects always have them.
+     * What the classpath's resolution result says about the components the artifacts belong to. Public because the
+     * configuration cache restores records through their public constructor.
+     *
+     * @param coordinatesByComponent the coordinates of each component that has them. Gradle's API allows a component
+     *     without coordinates, though modules and projects always have them.
+     * @param firstLevel the components the classpath depends on directly
      */
-    private static Map<ComponentIdentifier, ModuleVersionIdentifier> coordinatesByComponent(
-            ResolvedComponentResult root) {
-        Map<ComponentIdentifier, ModuleVersionIdentifier> coordinatesByComponent = new HashMap<>();
-        Set<ComponentIdentifier> visitedComponents = new HashSet<>();
-        Deque<ResolvedComponentResult> componentsToVisit = new ArrayDeque<>(List.of(root));
-        while (!componentsToVisit.isEmpty()) {
-            ResolvedComponentResult component = componentsToVisit.remove();
-            if (!visitedComponents.add(component.getId())) {
-                continue;
-            }
-            ModuleVersionIdentifier coordinates = component.getModuleVersion();
-            if (coordinates != null) {
-                coordinatesByComponent.put(component.getId(), coordinates);
-            }
-            StreamEx.of(component.getDependencies())
-                    .select(ResolvedDependencyResult.class)
-                    .map(ResolvedDependencyResult::getSelected)
-                    .forEach(componentsToVisit::add);
+    public record Components(
+            Map<ComponentIdentifier, ModuleVersionIdentifier> coordinatesByComponent,
+            Set<ComponentIdentifier> firstLevel) {
+        static Components of(ResolvedComponentResult root, Set<ResolvedComponentResult> allComponents) {
+            return new Components(
+                    StreamEx.of(allComponents)
+                            .filter(component -> component.getModuleVersion() != null)
+                            .toMap(ResolvedComponentResult::getId, ResolvedComponentResult::getModuleVersion),
+                    StreamEx.of(root.getDependencies())
+                            .remove(DependencyResult::isConstraint)
+                            .select(ResolvedDependencyResult.class)
+                            .map(dependency -> dependency.getSelected().getId())
+                            .toSet());
         }
-        return coordinatesByComponent;
     }
 }

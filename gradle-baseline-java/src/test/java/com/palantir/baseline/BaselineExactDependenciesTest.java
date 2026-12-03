@@ -297,10 +297,9 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
-    public void checkUnusedDependencies_reports_each_project_whose_classes_directory_has_the_same_index(
+    public void checkUnusedDependencies_reports_each_project_without_sources(
             GradleInvoker gradle, RootProject rootProject, SubProject first, SubProject second) {
-        // Neither project has sources, so their classes directories are both empty and called main: artifacts with the
-        // same name and contents, which share one index file
+        // Neither project has sources, so both classes directories are empty and called main
         first.buildGradle().plugins().add("java-library");
         second.buildGradle().plugins().add("java-library");
         rootProject.buildGradle().append("""
