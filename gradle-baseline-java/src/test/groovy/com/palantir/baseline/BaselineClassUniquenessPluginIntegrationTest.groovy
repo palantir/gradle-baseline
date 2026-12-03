@@ -555,6 +555,32 @@ class BaselineClassUniquenessPluginIntegrationTest extends AbstractPluginTest {
         again.task(':one:checkClassUniqueness').outcome == TaskOutcome.SUCCESS
     }
 
+    def 'labels each jar whose index another jar shares'() {
+        when:
+        // g1:same and g2:same have one file name and the same bytes, so Gradle gives them one index
+        writeJar('repo/g1/same/1.0/same-1.0.jar', [(FOO_CLASS_FILE): 'same'])
+        writePom('g1', 'same', '1.0', 'repo/g1/same/1.0/same-1.0.pom')
+        file('repo/g2/same/1.0').mkdirs()
+        Files.copy(file('repo/g1/same/1.0/same-1.0.jar').toPath(), file('repo/g2/same/1.0/same-1.0.jar').toPath())
+        writePom('g2', 'same', '1.0', 'repo/g2/same/1.0/same-1.0.pom')
+        writeOtherModule()
+        buildFile << standardBuildFile
+        buildFile << """
+        repositories {
+            maven { url = uri('repo') }
+        }
+        dependencies {
+            implementation 'g1:same:1.0'
+            implementation 'g2:same:1.0'
+            implementation 'g:other:1.0'
+        }
+        """.stripIndent()
+        with('checkClassUniqueness', '--fix').build()
+
+        then:
+        file('baseline-class-uniqueness.lock').text == lockFile('runtimeClasspath', '[g1:same, g2:same, g:other]', FOO_CLASS)
+    }
+
     def 'works with the configuration cache'() {
         File lockfile = new File(projectDir, 'baseline-class-uniqueness.lock')
 
