@@ -31,7 +31,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @GradlePluginTests
-@DisabledConfigurationCache
 public class BaselineExactDependenciesTest {
 
     private String minimalJavaFile() {
@@ -153,6 +152,10 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
+    @DisabledConfigurationCache("""
+        With the configuration cache, compileScala resolves zinc when the cache is stored, and the project has no \
+        repositories to resolve it from\
+        """)
     public void checkUnusedDependencies_is_successful_for_multi_source_project_dep(
             GradleInvoker gradle, RootProject rootProject, SubProject needsBuildingFirst) {
         rootProject.buildGradle().append("""
@@ -294,6 +297,30 @@ public class BaselineExactDependenciesTest {
     }
 
     @Test
+    public void checkUnusedDependencies_reports_each_project_without_sources(
+            GradleInvoker gradle, RootProject rootProject, SubProject first, SubProject second) {
+        // Neither project has sources, so both classes directories are empty and called main
+        first.buildGradle().plugins().add("java-library");
+        second.buildGradle().plugins().add("java-library");
+        rootProject.buildGradle().append("""
+            dependencies {
+                implementation project(':first')
+                implementation project(':second')
+            }
+            """);
+        rootProject.mainSourceSet().java().writeClass(minimalJavaFile());
+
+        gradle.withArgs("checkUnusedDependencies")
+                .buildsWithFailure()
+                .assertThat()
+                .output()
+                .contains("Found 2 dependencies unused during compilation")
+                .contains("project(':first') <-- main")
+                .contains("project(':second') <-- main");
+    }
+
+    @Test
+    @DisabledConfigurationCache("--write-locks never reuses the configuration cache, which the test harness checks for")
     public void plugin_does_not_cause_gcv_checkUnusedConstraints_to_fail(
             GradleInvoker gradle, RootProject rootProject, SubProject subProjectNoDeps, SubProject subProjectWithDeps) {
         setupMultiProject(rootProject, subProjectNoDeps, subProjectWithDeps);
