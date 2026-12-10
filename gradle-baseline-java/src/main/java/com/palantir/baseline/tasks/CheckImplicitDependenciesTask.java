@@ -68,6 +68,7 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
         ignore = getProject().getObjects().setProperty(String.class);
         ignore.set(Collections.emptySet());
         suggestionConfigurationName = getProject().getObjects().property(String.class);
+        getOutputs().upToDateWhen(_task -> true);
     }
 
     /** The classpath whose classes the source may only use if a first-level dependency defines them. */
