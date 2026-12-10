@@ -94,6 +94,8 @@ commons-codec:commons-codec:1.23.0 (3 constraints: 3f36e517)
 
 commons-io:commons-io:2.22.0 (5 constraints: ef501924)
 
+commons-logging:commons-logging:1.4.0 (1 constraints: 42113fcf)
+
 dev.equo.ide:solstice:1.8.1 (1 constraints: 771167da)
 
 javax.inject:javax.inject:1 (7 constraints: e66230f0)
@@ -108,55 +110,55 @@ org.apache.httpcomponents:httpclient:4.5.14 (1 constraints: 2c18d66a)
 
 org.apache.httpcomponents:httpcore:4.4.16 (2 constraints: 88280955)
 
-org.apache.maven:maven-artifact:3.10.2 (3 constraints: fd294aba)
+org.apache.maven:maven-artifact:3.10.3 (3 constraints: 002ad1ba)
 
-org.apache.maven:maven-builder-support:3.10.2 (3 constraints: 8c2cf1ce)
+org.apache.maven:maven-builder-support:3.10.3 (3 constraints: 8f2c84cf)
 
-org.apache.maven:maven-core:3.10.2 (1 constraints: 3805373b)
+org.apache.maven:maven-core:3.10.3 (1 constraints: 3905383b)
 
-org.apache.maven:maven-model:3.10.2 (4 constraints: 6f3bbece)
+org.apache.maven:maven-model:3.10.3 (4 constraints: 733bdccf)
 
-org.apache.maven:maven-model-builder:3.10.2 (2 constraints: 841dae3b)
+org.apache.maven:maven-model-builder:3.10.3 (2 constraints: 861de23b)
 
-org.apache.maven:maven-plugin-api:3.10.2 (1 constraints: 120c6bff)
+org.apache.maven:maven-plugin-api:3.10.3 (1 constraints: 130c6cff)
 
-org.apache.maven:maven-repository-metadata:3.10.2 (2 constraints: 841dae3b)
+org.apache.maven:maven-repository-metadata:3.10.3 (2 constraints: 861de23b)
 
-org.apache.maven:maven-resolver-provider:3.10.2 (1 constraints: 120c6bff)
+org.apache.maven:maven-resolver-provider:3.10.3 (1 constraints: 130c6cff)
 
-org.apache.maven:maven-settings:3.10.2 (2 constraints: ff1c2f1a)
+org.apache.maven:maven-settings:3.10.3 (2 constraints: 011d621a)
 
-org.apache.maven:maven-settings-builder:3.10.2 (1 constraints: 120c6bff)
+org.apache.maven:maven-settings-builder:3.10.3 (1 constraints: 130c6cff)
 
-org.apache.maven.resolver:maven-resolver-api:2.0.26 (8 constraints: 7a9ede81)
+org.apache.maven.resolver:maven-resolver-api:2.0.27 (8 constraints: 829e6f88)
 
-org.apache.maven.resolver:maven-resolver-connector-basic:2.0.26 (1 constraints: 7711b1e0)
+org.apache.maven.resolver:maven-resolver-connector-basic:2.0.27 (1 constraints: 7811b2e0)
 
-org.apache.maven.resolver:maven-resolver-impl:2.0.26 (2 constraints: 8c1d6e3c)
+org.apache.maven.resolver:maven-resolver-impl:2.0.27 (2 constraints: 8e1da23c)
 
-org.apache.maven.resolver:maven-resolver-named-locks:2.0.26 (1 constraints: 5e132948)
+org.apache.maven.resolver:maven-resolver-named-locks:2.0.27 (1 constraints: 5f132a48)
 
-org.apache.maven.resolver:maven-resolver-spi:2.0.26 (6 constraints: 1a78860d)
+org.apache.maven.resolver:maven-resolver-spi:2.0.27 (6 constraints: 20783811)
 
-org.apache.maven.resolver:maven-resolver-transport-apache:2.0.26 (1 constraints: 7711b1e0)
+org.apache.maven.resolver:maven-resolver-transport-apache:2.0.27 (1 constraints: 7811b2e0)
 
-org.apache.maven.resolver:maven-resolver-transport-file:2.0.26 (1 constraints: 7711b1e0)
+org.apache.maven.resolver:maven-resolver-transport-file:2.0.27 (1 constraints: 7811b2e0)
 
-org.apache.maven.resolver:maven-resolver-util:2.0.26 (5 constraints: b5606747)
+org.apache.maven.resolver:maven-resolver-util:2.0.27 (5 constraints: ba60d349)
 
 org.apache.maven.shared:maven-dependency-analyzer:1.18.0 (1 constraints: 3c05413b)
 
 org.codehaus.plexus:plexus-cipher:2.0 (1 constraints: 641174c7)
 
-org.codehaus.plexus:plexus-classworlds:2.12.1 (3 constraints: e02bc16f)
+org.codehaus.plexus:plexus-classworlds:2.12.2 (3 constraints: e22b5270)
 
 org.codehaus.plexus:plexus-component-annotations:2.2.0 (2 constraints: 1e1db10a)
 
-org.codehaus.plexus:plexus-interpolation:1.30.0 (3 constraints: 862cbfcd)
+org.codehaus.plexus:plexus-interpolation:1.30.1 (3 constraints: 892c52ce)
 
 org.codehaus.plexus:plexus-sec-dispatcher:2.0 (1 constraints: 5c100b99)
 
-org.codehaus.plexus:plexus-utils:3.6.4 (10 constraints: d1983ef9)
+org.codehaus.plexus:plexus-utils:3.7.0 (10 constraints: b99827e1)
 
 org.codehaus.woodstox:stax2-api:4.3.0 (2 constraints: 682760d2)
 
@@ -186,9 +188,7 @@ org.jspecify:jspecify:1.0.1 (9 constraints: 0c8ec5c9)
 
 org.ow2.asm:asm:9.11.1 (7 constraints: 3c731099)
 
-org.slf4j:jcl-over-slf4j:2.0.20 (1 constraints: 7111abe0)
-
-org.slf4j:slf4j-api:2.0.20 (12 constraints: a8cde294)
+org.slf4j:slf4j-api:2.0.20 (11 constraints: 18c355da)
 
 org.tukaani:xz:1.9 (1 constraints: 6b09e995)
 
