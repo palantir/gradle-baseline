@@ -262,7 +262,7 @@ junit:junit-dep:4.11 (1 constraints: ba1063b3)
 
 net.bytebuddy:byte-buddy:1.18.3 (1 constraints: 530b55df)
 
-net.lingala.zip4j:zip4j:2.11.6 (1 constraints: 3c05383b)
+net.lingala.zip4j:zip4j:2.12.0 (1 constraints: 3705353b)
 
 org.apache.commons:commons-compress:1.28.0 (1 constraints: 940f5692)
 
