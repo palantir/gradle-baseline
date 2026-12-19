@@ -17,6 +17,7 @@
 package com.palantir.baseline.plugins;
 
 import com.google.common.collect.ImmutableSet;
+import com.palantir.baseline.services.ArtifactClassIndex;
 import com.palantir.baseline.tasks.CheckImplicitDependenciesParentTask;
 import com.palantir.baseline.tasks.CheckImplicitDependenciesTask;
 import com.palantir.baseline.tasks.CheckUnusedDependenciesParentTask;
@@ -62,6 +63,9 @@ public final class BaselineExactDependencies implements Plugin<Project> {
 
     @Override
     public void apply(Project project) {
+        project.getGradle()
+                .getSharedServices()
+                .registerIfAbsent(ArtifactClassIndex.NAME, ArtifactClassIndex.class, _spec -> {});
         project.getPluginManager().withPlugin("java", plugin -> {
             TaskProvider<CheckUnusedDependenciesParentTask> checkUnusedDependencies =
                     project.getTasks().register("checkUnusedDependencies", CheckUnusedDependenciesParentTask.class);
@@ -169,6 +173,14 @@ public final class BaselineExactDependencies implements Plugin<Project> {
         return asString(artifact);
     }
 
+    public static Set<String> analyzeClasses(File artifactFile) {
+        try {
+            return JAR_ANALYZER.analyze(artifactFile.toURI().toURL());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Unable to analyze artifact " + artifactFile, e);
+        }
+    }
+
     @ThreadSafe
     public static final class Indexes {
         private final Map<String, Set<ResolvedArtifact>> classToArtifacts = new ConcurrentHashMap<>();
@@ -178,16 +190,10 @@ public final class BaselineExactDependencies implements Plugin<Project> {
                     .flatMap(configuration -> configuration.getResolvedArtifacts().stream())
                     .filter(artifact -> VALID_ARTIFACT_EXTENSIONS.contains(artifact.getExtension()))
                     .forEach(artifact -> {
-                        try {
-                            File jar = artifact.getFile();
-                            Set<String> classesInArtifact =
-                                    JAR_ANALYZER.analyze(jar.toURI().toURL());
-                            classesInArtifact.forEach(clazz -> classToArtifacts
-                                    .computeIfAbsent(clazz, _ignored -> ConcurrentHashMap.newKeySet())
-                                    .add(artifact));
-                        } catch (IOException e) {
-                            throw new UncheckedIOException("Unable to analyze artifact", e);
-                        }
+                        Set<String> classesInArtifact = analyzeClasses(artifact.getFile());
+                        classesInArtifact.forEach(clazz -> classToArtifacts
+                                .computeIfAbsent(clazz, _ignored -> ConcurrentHashMap.newKeySet())
+                                .add(artifact));
                     });
         }
 

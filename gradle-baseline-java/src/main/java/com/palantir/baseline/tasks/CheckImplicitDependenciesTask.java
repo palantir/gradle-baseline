@@ -20,11 +20,16 @@ import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.SetMultimap;
 import com.google.common.collect.Streams;
 import com.palantir.baseline.plugins.BaselineExactDependencies;
+import com.palantir.baseline.services.ArtifactClassIndex;
 import com.palantir.gradle.failurereports.exceptions.ExceptionWithSuggestion;
+import java.io.File;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -41,6 +46,7 @@ import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.SetProperty;
+import org.gradle.api.services.ServiceReference;
 import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.TaskAction;
@@ -73,12 +79,27 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
         suggestionConfigurationName = getProject().getObjects().property(String.class);
     }
 
+    @ServiceReference(ArtifactClassIndex.NAME)
+    public abstract Property<ArtifactClassIndex> getArtifactClassIndex();
+
     @TaskAction
     public final void checkImplicitDependencies() {
         Set<ResolvedConfiguration> resolvedConfigurations = dependenciesConfigurations.get().stream()
                 .map(Configuration::getResolvedConfiguration)
                 .collect(Collectors.toSet());
-        BaselineExactDependencies.INDEXES.populateIndexes(resolvedConfigurations);
+
+        Map<String, Set<ResolvedArtifact>> classToArtifacts = new HashMap<>();
+        resolvedConfigurations.stream()
+                .flatMap(configuration -> configuration.getResolvedArtifacts().stream())
+                .filter(artifact ->
+                        BaselineExactDependencies.VALID_ARTIFACT_EXTENSIONS.contains(artifact.getExtension()))
+                .forEach(artifact -> {
+                    for (String clazz : classesIn(artifact.getFile())) {
+                        classToArtifacts
+                                .computeIfAbsent(clazz, _ignored -> new HashSet<>())
+                                .add(artifact);
+                    }
+                });
 
         Set<ResolvedArtifact> declaredArtifacts = resolvedConfigurations.stream()
                 .flatMap(resolved -> resolved.getFirstLevelModuleDependencies().stream())
@@ -89,8 +110,7 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
 
         SetMultimap<List<ResolvedArtifact>, DependencyUsage> necessaryArtifacts = dependencyUsages()
                 .collect(ImmutableSetMultimap.toImmutableSetMultimap(
-                        usage -> BaselineExactDependencies.INDEXES
-                                .classToArtifacts(usage.getDependencyClass())
+                        usage -> classToArtifacts.getOrDefault(usage.getDependencyClass(), Set.of()).stream()
                                 .toList(),
                         Function.identity()));
 
@@ -123,6 +143,13 @@ public abstract class CheckImplicitDependenciesTask extends DefaultTask {
                             usedButUndeclared.size(), buildFile(), suggestion),
                     buildFile().toString());
         }
+    }
+
+    private Set<String> classesIn(File artifactFile) {
+        if (getArtifactClassIndex().isPresent()) {
+            return getArtifactClassIndex().get().classesIn(artifactFile);
+        }
+        return BaselineExactDependencies.analyzeClasses(artifactFile);
     }
 
     private String getSuggestionString(ResolvedArtifact artifact) {

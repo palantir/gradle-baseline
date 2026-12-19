@@ -18,12 +18,20 @@ package com.palantir.baseline.tasks;
 
 import com.google.common.collect.Streams;
 import com.palantir.baseline.plugins.BaselineExactDependencies;
+import com.palantir.baseline.services.ArtifactClassIndex;
 import com.palantir.gradle.failurereports.exceptions.ExceptionWithSuggestion;
+import java.io.File;
+import java.io.IOException;
 import java.io.Serializable;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -40,16 +48,23 @@ import org.gradle.api.artifacts.ResolvedArtifact;
 import org.gradle.api.artifacts.ResolvedConfiguration;
 import org.gradle.api.attributes.Usage;
 import org.gradle.api.file.ConfigurableFileCollection;
+import org.gradle.api.file.ProjectLayout;
+import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.provider.ListProperty;
+import org.gradle.api.provider.Property;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.SetProperty;
+import org.gradle.api.services.ServiceReference;
+import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
+import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.TaskAction;
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.Nullable;
 
+@CacheableTask
 public abstract class CheckUnusedDependenciesTask extends DefaultTask {
 
     @Input
@@ -59,13 +74,55 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
     public abstract ListProperty<Configuration> getDependenciesConfigurations();
 
     @Input
+    protected final Provider<List<String>> getResolvedArtifactCoordinates() {
+        return getDependenciesConfigurations().map(configurations -> {
+            List<String> result = new ArrayList<>();
+            for (int i = 0; i < configurations.size(); i++) {
+                if (i > 0) {
+                    result.add("--");
+                }
+                configurations.get(i).getResolvedConfiguration().getResolvedArtifacts().stream()
+                        .filter(artifact ->
+                                BaselineExactDependencies.VALID_ARTIFACT_EXTENSIONS.contains(artifact.getExtension()))
+                        .map(CheckUnusedDependenciesTask::artifactKey)
+                        .forEach(result::add);
+            }
+            return result;
+        });
+    }
+
+    @Input
+    protected final Provider<List<String>> getFirstLevelDependencyArtifacts() {
+        return getDependenciesConfigurations().map(configurations -> configurations.stream()
+                .flatMap(configuration ->
+                        configuration.getResolvedConfiguration().getFirstLevelModuleDependencies().stream())
+                .map(dependency -> dependency.getModuleArtifacts().stream()
+                        .map(CheckUnusedDependenciesTask::artifactKey)
+                        .sorted()
+                        .distinct()
+                        .collect(Collectors.joining(",")))
+                .sorted()
+                .distinct()
+                .toList());
+    }
+
+    @Input
     protected abstract SetProperty<ExplicitDependency> getExplicitDependencies();
 
     @Classpath
     public abstract ConfigurableFileCollection getSourceClasses();
 
+    @OutputFile
+    public abstract RegularFileProperty getOutputFile();
+
+    @ServiceReference(ArtifactClassIndex.NAME)
+    public abstract Property<ArtifactClassIndex> getArtifactClassIndex();
+
     @Inject
     protected abstract ObjectFactory getObjectFactory();
+
+    @Inject
+    protected abstract ProjectLayout getLayout();
 
     private final Usage consistentVersionsUsage;
 
@@ -73,19 +130,23 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
         setGroup("Verification");
         setDescription("Ensures no extraneous dependencies are declared");
         consistentVersionsUsage = getObjectFactory().newInstance(Usage.class, "consistent-versions-usage");
-        getOutputs().upToDateWhen(_task -> true);
+        getOutputFile().convention(getLayout().getBuildDirectory().file("baseline-exact-dependencies/" + getName()));
     }
 
     @TaskAction
-    public final void checkUnusedDependencies() {
+    public final void checkUnusedDependencies() throws IOException {
+        Set<ExplicitDependency> explicitlyDeclaredDependencies =
+                getExplicitDependencies().get();
+        if (explicitlyDeclaredDependencies.isEmpty()) {
+            writeOutputMarker();
+            return;
+        }
+
         Set<ResolvedConfiguration> resolvedConfigurations = getDependenciesConfigurations().get().stream()
                 .map(Configuration::getResolvedConfiguration)
                 .collect(Collectors.toSet());
-        BaselineExactDependencies.INDEXES.populateIndexes(resolvedConfigurations);
 
-        Set<ExplicitDependency> explicitlyDeclaredDependencies =
-                getExplicitDependencies().get();
-        Set<ResolvedArtifact> declaredArtifacts = resolvedConfigurations.stream()
+        Set<ResolvedArtifact> nonIgnoredDeclaredArtifacts = resolvedConfigurations.stream()
                 .flatMap(resolved -> resolved.getFirstLevelModuleDependencies().stream())
                 .filter(resolvedDependency -> resolvedDependency.getModuleArtifacts().stream()
                         .map(ExplicitDependency::from)
@@ -93,29 +154,44 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
                 .flatMap(dependency -> dependency.getModuleArtifacts().stream())
                 .filter(dependency ->
                         BaselineExactDependencies.VALID_ARTIFACT_EXTENSIONS.contains(dependency.getExtension()))
+                .filter(artifact -> !shouldIgnore(artifact))
                 .collect(Collectors.toSet());
+
+        if (nonIgnoredDeclaredArtifacts.isEmpty()) {
+            getLogger().debug("All declared dependencies are ignored; skipping unused dependency analysis");
+            writeOutputMarker();
+            return;
+        }
+
+        Set<String> nonIgnoredDeclaredCoords = nonIgnoredDeclaredArtifacts.stream()
+                .map(BaselineExactDependencies::asString)
+                .collect(Collectors.toSet());
+
+        Map<String, Set<String>> classToArtifactCoords = new HashMap<>();
+        resolvedConfigurations.stream()
+                .flatMap(configuration -> configuration.getResolvedArtifacts().stream())
+                .filter(artifact ->
+                        BaselineExactDependencies.VALID_ARTIFACT_EXTENSIONS.contains(artifact.getExtension()))
+                .filter(artifact -> nonIgnoredDeclaredCoords.contains(BaselineExactDependencies.asString(artifact)))
+                .forEach(artifact -> {
+                    String artifactCoord = BaselineExactDependencies.asString(artifact);
+                    for (String clazz : classesIn(artifact.getFile())) {
+                        classToArtifactCoords
+                                .computeIfAbsent(clazz, _ignored -> new HashSet<>())
+                                .add(artifactCoord);
+                    }
+                });
 
         Set<String> necessaryArtifactsDeclaration = Streams.stream(
                         getSourceClasses().iterator())
                 .flatMap(BaselineExactDependencies::dependencyUsages)
                 .map(DependencyUsage::getDependencyClass)
-                .flatMap(BaselineExactDependencies.INDEXES::classToArtifacts)
-                .map(BaselineExactDependencies::asString)
+                .flatMap(clazz -> classToArtifactCoords.getOrDefault(clazz, Set.of()).stream())
                 .collect(Collectors.toSet());
 
-        Set<ResolvedArtifact> possiblyUnusedArtifacts = declaredArtifacts.stream()
+        List<ResolvedArtifact> unusedArtifacts = nonIgnoredDeclaredArtifacts.stream()
                 .filter(artifact ->
                         !necessaryArtifactsDeclaration.contains(BaselineExactDependencies.asString(artifact)))
-                .collect(Collectors.toSet());
-        getLogger()
-                .debug(
-                        "Possibly unused dependencies: {}",
-                        possiblyUnusedArtifacts.stream()
-                                .map(BaselineExactDependencies::asString)
-                                .sorted()
-                                .collect(Collectors.toList()));
-        List<ResolvedArtifact> unusedArtifacts = possiblyUnusedArtifacts.stream()
-                .filter(artifact -> !shouldIgnore(artifact))
                 .sorted(Comparator.comparing(BaselineExactDependencies::asString))
                 .toList();
         if (!unusedArtifacts.isEmpty()) {
@@ -129,6 +205,35 @@ public abstract class CheckUnusedDependenciesTask extends DefaultTask {
             }
             throw new ExceptionWithSuggestion(builder.toString(), buildFile().toString());
         }
+
+        writeOutputMarker();
+    }
+
+    private Set<String> classesIn(File artifactFile) {
+        if (getArtifactClassIndex().isPresent()) {
+            return getArtifactClassIndex().get().classesIn(artifactFile);
+        }
+        return BaselineExactDependencies.analyzeClasses(artifactFile);
+    }
+
+    private void writeOutputMarker() throws IOException {
+        Path outputPath = getOutputFile().get().getAsFile().toPath();
+        Path parent = outputPath.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Files.writeString(outputPath, "");
+    }
+
+    private static String artifactKey(ResolvedArtifact artifact) {
+        ModuleVersionIdentifier id = artifact.getModuleVersion().getId();
+        return id.getGroup()
+                + ":"
+                + id.getName()
+                + ":"
+                + Objects.toString(artifact.getClassifier(), "")
+                + ":"
+                + Objects.toString(artifact.getExtension(), "");
     }
 
     @SuppressWarnings("for-rollout:IllegalMethodCalledDuringTaskExecution")

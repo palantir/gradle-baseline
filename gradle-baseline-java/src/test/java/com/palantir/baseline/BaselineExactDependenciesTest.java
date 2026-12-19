@@ -24,6 +24,8 @@ import com.palantir.gradle.testing.junit.DisabledConfigurationCache;
 import com.palantir.gradle.testing.junit.GradlePluginTests;
 import com.palantir.gradle.testing.project.RootProject;
 import com.palantir.gradle.testing.project.SubProject;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -282,6 +284,153 @@ public class BaselineExactDependenciesTest {
         InvocationResult result =
                 gradle.withArgs(":subProjectNoDeps:checkUnusedDependencies").buildsSuccessfully();
         assertThat(result).task(":subProjectNoDeps:checkUnusedDependencies").upToDate();
+    }
+
+    @Test
+    public void checkUnusedDependencies_is_cached_in_build_cache(
+            GradleInvoker gradle, RootProject rootProject, SubProject dep) {
+        enableLocalBuildCache(rootProject);
+        dep.buildGradle().plugins().add("java-library");
+        dep.mainSourceSet().java().writeClass("package pkg; public class Used {}");
+
+        rootProject.buildGradle().append("""
+            dependencies {
+                implementation project(':dep')
+            }
+            """);
+        rootProject.mainSourceSet().java().writeClass("""
+            package pkg;
+            public class Consumer {
+                void use() { new Used(); }
+            }
+            """);
+
+        InvocationResult first =
+                gradle.withArgs("checkUnusedDependencies", "--build-cache").buildsSuccessfully();
+        assertThat(first).task(":checkUnusedDependenciesMain").succeeded();
+
+        gradle.withArgs("clean").buildsSuccessfully();
+
+        InvocationResult second =
+                gradle.withArgs("checkUnusedDependencies", "--build-cache").buildsSuccessfully();
+        assertThat(second).task(":checkUnusedDependenciesMain").fromCache();
+    }
+
+    @Test
+    public void checkUnusedDependencies_skips_analysis_and_caches_when_all_declared_dependencies_are_ignored(
+            GradleInvoker gradle, RootProject rootProject, SubProject ignoredDep) {
+        enableLocalBuildCache(rootProject);
+        ignoredDep.buildGradle().plugins().add("java-library");
+        ignoredDep.buildGradle().append("group = 'com.example'\n");
+        ignoredDep.mainSourceSet().java().writeClass("package pkg; public class Unused {}");
+
+        rootProject.buildGradle().append("""
+            dependencies {
+                implementation project(':ignoredDep')
+            }
+            checkUnusedDependencies {
+                ignore 'com.example', 'ignoredDep'
+            }
+            """);
+        rootProject.mainSourceSet().java().writeClass(minimalJavaFile());
+
+        InvocationResult first = gradle.withArgs("checkUnusedDependencies", "--build-cache", "--debug")
+                .buildsSuccessfully();
+        assertThat(first).task(":checkUnusedDependenciesMain").succeeded();
+        assertThat(first)
+                .output()
+                .contains("All declared dependencies are ignored; skipping unused dependency analysis");
+
+        InvocationResult second =
+                gradle.withArgs("checkUnusedDependencies", "--build-cache").buildsSuccessfully();
+        assertThat(second).task(":checkUnusedDependenciesMain").upToDate();
+
+        gradle.withArgs("clean").buildsSuccessfully();
+
+        InvocationResult third =
+                gradle.withArgs("checkUnusedDependencies", "--build-cache").buildsSuccessfully();
+        assertThat(third).task(":checkUnusedDependenciesMain").fromCache();
+    }
+
+    @Test
+    public void checkUnusedDependencies_invalidates_cache_and_warm_daemon_when_class_moves_to_transitive_dep(
+            GradleInvoker gradle, RootProject rootProject, SubProject directDep, SubProject transitiveDep)
+            throws IOException {
+        enableLocalBuildCache(rootProject);
+        directDep.buildGradle().plugins().add("java-library");
+        transitiveDep.buildGradle().plugins().add("java-library");
+        directDep.buildGradle().append("""
+            dependencies {
+                api project(':transitiveDep')
+            }
+            """);
+        directDep.mainSourceSet().java().writeClass("package pkg; public class Shared {}");
+        transitiveDep.mainSourceSet().java().writeClass("package pkg; public class Other {}");
+
+        rootProject.buildGradle().append("""
+            dependencies {
+                implementation project(':directDep')
+            }
+            """);
+        rootProject.mainSourceSet().java().writeClass("""
+            package pkg;
+            public class Consumer {
+                void use() { new Shared(); }
+            }
+            """);
+
+        InvocationResult first =
+                gradle.withArgs(":checkUnusedDependencies", "--build-cache").buildsSuccessfully();
+        assertThat(first).task(":checkUnusedDependenciesMain").succeeded();
+
+        Files.delete(directDep.file("src/main/java/pkg/Shared.java").path());
+        transitiveDep.mainSourceSet().java().writeClass("package pkg; public class Shared {}");
+
+        InvocationResult second =
+                gradle.withArgs(":checkUnusedDependencies", "--build-cache").buildsWithFailure();
+        assertThat(second).task(":checkUnusedDependenciesMain").failed();
+        assertThat(second).output().contains("project(':directDep')");
+    }
+
+    @Test
+    public void checkUnusedDependencies_invalidates_cache_when_resolved_artifact_coordinates_change(
+            GradleInvoker gradle, RootProject rootProject, SubProject lib) {
+        enableLocalBuildCache(rootProject);
+        lib.buildGradle().plugins().add("java-library");
+        lib.buildGradle().append("group = 'com.example.one'\n");
+        lib.mainSourceSet().java().writeClass("package pkg; public class Unused {}");
+
+        rootProject.buildGradle().append("""
+            dependencies {
+                implementation project(':lib')
+            }
+            checkUnusedDependencies {
+                ignore 'com.example.one', 'lib'
+            }
+            """);
+        rootProject.mainSourceSet().java().writeClass(minimalJavaFile());
+
+        InvocationResult first =
+                gradle.withArgs(":checkUnusedDependencies", "--build-cache").buildsSuccessfully();
+        assertThat(first).task(":checkUnusedDependenciesMain").succeeded();
+
+        lib.buildGradle().append("group = 'com.example.two'\n");
+        gradle.withArgs("clean").buildsSuccessfully();
+
+        InvocationResult second =
+                gradle.withArgs(":checkUnusedDependencies", "--build-cache").buildsWithFailure();
+        assertThat(second).task(":checkUnusedDependenciesMain").failed();
+        assertThat(second).output().contains("project(':lib')");
+    }
+
+    private static void enableLocalBuildCache(RootProject rootProject) {
+        rootProject.settingsGradle().append("""
+            buildCache {
+                local {
+                    directory = new File(rootDir, 'build-cache')
+                }
+            }
+            """);
     }
 
     @Test
