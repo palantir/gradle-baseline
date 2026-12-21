@@ -27,6 +27,8 @@ import org.gradle.api.GradleException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition;
+import org.gradle.api.attributes.LibraryElements;
 import org.gradle.api.logging.Logger;
 import org.gradle.api.logging.Logging;
 import org.gradle.api.plugins.JavaPluginExtension;
@@ -106,16 +108,41 @@ public final class BaselineJavaVersion implements Plugin<Project> {
                         task.getRuntimeVersion().set(extension.runtime());
                     });
 
+            registerBytecodeVersionsTransform(project);
             TaskProvider<CheckClasspathCompatible> checkRuntimeClasspathCompatible = project.getTasks()
                     .register("checkRuntimeClasspathCompatible", CheckClasspathCompatible.class, task -> {
                         task.getClasspathName().set("runtime");
                         task.getJavaVersion().set(extension.runtime());
-                        task.getClasspath().setFrom(project.getConfigurations().getByName("runtimeClasspath"));
+                        task.from(project.getConfigurations().getByName("runtimeClasspath"));
+                        task.getMarkerFile()
+                                .set(project.getLayout()
+                                        .getBuildDirectory()
+                                        .file("checkRuntimeClasspathCompatible/compatible"));
                     });
 
             project.getTasks().named("check").configure(check -> {
                 check.dependsOn(checkJavaVersions, checkRuntimeClasspathCompatible);
             });
+        });
+    }
+
+    private static void registerBytecodeVersionsTransform(Project project) {
+        project.getDependencies()
+                .getAttributesSchema()
+                .attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE)
+                .getCompatibilityRules()
+                .add(BytecodeVersionsArtifactTypeRule.class);
+        project.getDependencies().registerTransform(BytecodeVersionsTransform.class, spec -> {
+            spec.getFrom()
+                    .attribute(
+                            ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE,
+                            BytecodeVersionsTransform.INPUT_ARTIFACT_TYPE)
+                    // Leaves out a project's classes and resources directories, so its jar is checked instead
+                    .attribute(
+                            LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                            project.getObjects().named(LibraryElements.class, LibraryElements.JAR));
+            spec.getTo()
+                    .attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, BytecodeVersionsTransform.ARTIFACT_TYPE);
         });
     }
 
