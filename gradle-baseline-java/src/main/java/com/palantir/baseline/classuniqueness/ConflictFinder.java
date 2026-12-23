@@ -16,6 +16,7 @@
 
 package com.palantir.baseline.classuniqueness;
 
+import com.palantir.baseline.classindex.ClassIndex;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;

@@ -62,7 +62,7 @@ public record JarLabel(String value) implements Serializable {
      * <p>Files listed in Gradle Module Metadata can have any name, and Gradle takes their classifier from what follows
      * the last occurrence of the version, so that is the fallback.
      */
-    static Optional<String> classifier(String module, String version, String fileName) {
+    public static Optional<String> classifier(String module, String version, String fileName) {
         List<String> versions = versionsIn(version, fileName);
         // Maven and Ivy files, which start with the module and version: foo-1.0-spark-1.0.jar has classifier spark-1.0
         for (String candidate : versions) {

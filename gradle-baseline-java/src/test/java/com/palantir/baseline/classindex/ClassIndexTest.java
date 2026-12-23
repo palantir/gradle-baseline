@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-package com.palantir.baseline.classuniqueness;
+package com.palantir.baseline.classindex;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.common.collect.ImmutableMap;
-import com.palantir.baseline.classuniqueness.ClassIndex.ClassEntry;
+import com.palantir.baseline.classindex.ClassIndex.ClassEntry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;

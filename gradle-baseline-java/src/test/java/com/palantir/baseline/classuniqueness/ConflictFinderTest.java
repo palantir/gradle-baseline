@@ -19,7 +19,9 @@ package com.palantir.baseline.classuniqueness;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.common.collect.ImmutableMap;
-import com.palantir.baseline.classuniqueness.ClassIndex.ClassEntry;
+import com.palantir.baseline.classindex.ClassIndex;
+import com.palantir.baseline.classindex.ClassIndex.ClassEntry;
+import com.palantir.baseline.classindex.TestJars;
 import com.palantir.baseline.classuniqueness.ConflictFinder.Conflict;
 import com.palantir.baseline.classuniqueness.ConflictFinder.Jar;
 import java.io.IOException;

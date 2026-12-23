@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.palantir.baseline.classuniqueness;
+package com.palantir.baseline.classindex;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -26,11 +26,11 @@ import java.util.TreeMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-final class TestJars {
+public final class TestJars {
     private TestJars() {}
 
     /** Writes a jar whose entries have the given paths and contents, in path order. */
-    static Path write(Path dir, String name, Map<String, String> entries) throws IOException {
+    public static Path write(Path dir, String name, Map<String, String> entries) throws IOException {
         Path jar = Files.createTempFile(dir, name, ".jar");
         try (OutputStream file = Files.newOutputStream(jar);
                 ZipOutputStream zip = new ZipOutputStream(file)) {
@@ -48,8 +48,8 @@ final class TestJars {
      * ZipOutputStream refuses duplicate names, so this writes a second name of the same length and makes it equal in
      * the raw bytes, which renames both its local header and its central directory entry.
      */
-    static Path writeWithDuplicateEntry(Path dir, String name, String path, String firstContent, String secondContent)
-            throws IOException {
+    public static Path writeWithDuplicateEntry(
+            Path dir, String name, String path, String firstContent, String secondContent) throws IOException {
         int lastChar = path.length() - ".class".length() - 1;
         String otherPath =
                 path.substring(0, lastChar) + (path.charAt(lastChar) == 'x' ? 'y' : 'x') + path.substring(lastChar + 1);

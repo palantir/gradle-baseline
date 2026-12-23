@@ -16,6 +16,7 @@
 
 package com.palantir.baseline.classuniqueness;
 
+import com.palantir.baseline.classindex.ClassIndexTransform;
 import com.palantir.baseline.classuniqueness.ConflictFinder.Jar;
 import java.io.IOException;
 import java.nio.file.Path;
