@@ -33,6 +33,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 @GradlePluginTests
 public class BaselineExactDependenciesTest {
 
+    private static final String DROP_DIRECT_DEPENDENCY_PROPERTY = "dropDirectDependency";
+
     private String minimalJavaFile() {
         return """
             package pkg;
@@ -285,6 +287,75 @@ public class BaselineExactDependenciesTest {
         InvocationResult result =
                 gradle.withArgs(":subProjectNoDeps:checkUnusedDependencies").buildsSuccessfully();
         assertThat(result).task(":subProjectNoDeps:checkUnusedDependencies").upToDate();
+    }
+
+    @Test
+    public void checkImplicitDependencies_is_up_to_date_when_nothing_changed(
+            GradleInvoker gradle, RootProject rootProject, SubProject subProjectNoDeps, SubProject subProjectWithDeps) {
+        setupMultiProject(rootProject, subProjectNoDeps, subProjectWithDeps);
+        gradle.withArgs(":subProjectWithDeps:checkImplicitDependenciesMain").buildsSuccessfully();
+
+        gradle.withArgs(":subProjectWithDeps:checkImplicitDependenciesMain")
+                .buildsSuccessfully()
+                .assertThat()
+                .task(":subProjectWithDeps:checkImplicitDependenciesMain")
+                .upToDate();
+    }
+
+    @Test
+    public void checkImplicitDependencies_reruns_when_the_used_classes_change(
+            GradleInvoker gradle, RootProject rootProject, SubProject subProjectNoDeps, SubProject subProjectWithDeps) {
+        setupMultiProject(rootProject, subProjectNoDeps, subProjectWithDeps);
+        // uses only a class from the root project's direct dependency
+        rootProject.mainSourceSet().java().writeClass("""
+            package com.p2;
+            public class RootTestClassWithDeps {
+                void foo() {
+                    System.out.println(new TestClassWithDeps());
+                }
+            }
+            """);
+        gradle.withArgs(":checkImplicitDependenciesMain").buildsSuccessfully();
+
+        // now also uses a class from a transitive dependency
+        rootProject.mainSourceSet().java().writeClass("""
+            package com.p2;
+            import com.p1.TestClassNoDeps2;
+            public class RootTestClassWithDeps {
+                void foo() {
+                    System.out.println(new TestClassWithDeps());
+                    System.out.println(new TestClassNoDeps2());
+                }
+            }
+            """);
+        InvocationResult result =
+                gradle.withArgs(":checkImplicitDependenciesMain").buildsWithFailure();
+        result.assertThat().task(":checkImplicitDependenciesMain").failed();
+        result.assertThat().output().contains("implementation project(':subProjectNoDeps')");
+    }
+
+    @Test
+    public void checkImplicitDependencies_reruns_when_the_dependencies_change(
+            GradleInvoker gradle, RootProject rootProject, SubProject subProjectNoDeps, SubProject subProjectWithDeps) {
+        setupMultiProject(rootProject, subProjectNoDeps, subProjectWithDeps);
+        // the root project uses a class from subProjectNoDeps, which is a direct dependency unless the property is set
+        rootProject.buildGradle().append("""
+            dependencies {
+                if (!providers.gradleProperty('%s').isPresent()) {
+                    implementation project(':subProjectNoDeps')
+                }
+            }
+            """, DROP_DIRECT_DEPENDENCY_PROPERTY);
+        gradle.withArgs(":checkImplicitDependenciesMain").buildsSuccessfully();
+
+        InvocationResult result = gradle.withArgs(
+                        ":checkImplicitDependenciesMain", "-P" + DROP_DIRECT_DEPENDENCY_PROPERTY)
+                .buildsWithFailure();
+        result.assertThat()
+                .as("subProjectNoDeps is still on the classpath, but now only transitively")
+                .task(":checkImplicitDependenciesMain")
+                .failed();
+        result.assertThat().output().contains("implementation project(':subProjectNoDeps')");
     }
 
     @Test
